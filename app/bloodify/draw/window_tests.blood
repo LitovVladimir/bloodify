@@ -954,6 +954,18 @@ priv fn desk_to_come(told: i64) -> Desk {
     d
 }
 
+test "a song that was out before in another release stays open, whatever day is written in it" {
+    let id = librespot.Uri.parse("spotify:track:7kmhmy5tyurafRnDWxz5oc")?
+    let t = librespot.Track { uri: id.clone(), name: "Suite", blocked: .Some("it is not out yet"), out_ms: 1_802_948_400_000 }
+    assert song_of(t).is_soon()
+    t.others = [id.id]
+    assert song_of(t).blocked.is_empty()
+    // Without a day and another release it is one that isn't offered.
+    t.out_ms = 0
+    t.others = []
+    assert song_of(t).blocked == "Not available to you"
+}
+
 test "of an album to come only what can't be heard yet is locked" {
     let now: i64 = 1_800_000_000_000
     let songs: Vec<str> = ["spotify:track:open", "spotify:track:told", "spotify:track:shut"]

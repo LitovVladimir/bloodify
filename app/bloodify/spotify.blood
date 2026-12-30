@@ -460,7 +460,8 @@ fn song_of(t: librespot.Track) -> Song {
     Song {
         uri: t.uri.text(), name: t.name.clone(), by: t.artist_line(), by_uris: [u.text() for u in t.artist_uris], album: t.album.clone(),
         album_uri: if t.album_uri is .Some(u) { u.text() } else { "" }, cover: best_cover(t.covers), ms: t.ms, explicit: t.explicit, out_ms: t.out_ms,
-        blocked: if t.out_ms > 0 { SOON.clone() } else if t.blocked is .Some(_) && t.others.is_empty() { "Not available to you" } else { "" },
+        // What came out before in another release is played from there, whatever day is written in it.
+        blocked: if !t.others.is_empty() { "" } else if t.out_ms > 0 { SOON.clone() } else if t.blocked is .Some(_) { "Not available to you" } else { "" },
     }
 }
 
