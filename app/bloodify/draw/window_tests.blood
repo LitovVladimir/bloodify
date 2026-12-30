@@ -882,3 +882,36 @@ test "the person's own playlist has no radio in its menu" {
     assert s.menu is .Some(m) && m.items.any({ c => c.label == "Add to your library" || c.label == "Edit details" })
     assert s.menu is .Some(m) && !m.items.any({ c => c.label == "Start a radio" })
 }
+
+test "an album of two discs: what is under the pointer is what is seen" {
+    let look = a_look()
+    defer look.close()
+    let r = rig(look)
+    let cmds = ui.Cmds.new<Msg>()
+    pretend_discs(mut r.s, "spotify:album:p2")
+    on(mut r.s, .Go(.List("spotify:album:p2")), mut cmds)
+    let p = r.s.page()
+    assert p.discs == [0u64, 5] && p.rows > 6
+    assert p.top_of_row(5) - p.top_of_row(4) == ROW + DISC_H && p.top_of_row(4) - p.top_of_row(3) == ROW
+    for i in 0..p.rows { assert p.row_under(p.top_of_row(i) + 1.0) == .Some(i) && p.row_under(p.top_of_row(i) + ROW - 1.0) == .Some(i) }
+    // The line that names a disc is no song.
+    assert p.row_under(p.top_of_row(5) - 10.0) == .None && p.row_under(p.top_of_row(0) - 10.0) == .None
+    // What is drawn from any place on begins where the page has it.
+    for k in 0u64..60 {
+        let off = k.to_f32() * 20.0
+        let sp = p.span(off, 700.0)
+        if sp.first >= 2 && sp.first < 2 + p.rows {
+            let i = sp.first - 2
+            let lead = if p.discs.contains(i) { DISC_H } else { 0.0 }
+            assert std.f32.abs(sp.top - (p.top_of_row(i) - lead - off)) < 0.01
+        }
+    }
+    r.s.scroll.insert("spotify:album:p2", 300.0)
+    r.turn(look, .Move { x: 700.0, y: y_of(r.s, 5) })
+    assert r.s.lit == .Some(5)
+    // Sorted another way the discs mean nothing, and an album of one disc has no such lines.
+    on(mut r.s, .SortBy(.Title), mut cmds)
+    assert r.s.page().discs.is_empty()
+    on(mut r.s, .Go(.List("spotify:album:p5")), mut cmds)
+    assert r.s.page().discs.is_empty()
+}
