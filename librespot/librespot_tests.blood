@@ -140,3 +140,12 @@ test "an artist's overview: listeners, and a life without its HTML" {
     assert o.listeners == 7_555_702 && o.banner == "https://wide"
     assert o.bio == "Rock & roll with friends.\nIt's loud."
 }
+
+test "the day of an album that is still to come" {
+    assert day_ms("2027-02-19") == 1_802_995_200_000 && day_ms("2027") == 0 && day_ms("2027-13-01") == 0 && day_ms("") == 0
+    // It is midnight there at different times: until twelve hours after Greenwich's it may still be to come.
+    assert may_be_coming("2027-02-19", 1_802_995_200_000 + 11 * 3_600_000) && !may_be_coming("2027-02-19", 1_802_995_200_000 + 13 * 3_600_000)
+    assert !may_be_coming("2013", 1_798_000_000_000)
+    // Spotify writes the moment of a song in seconds.
+    assert in_ms(1_802_977_200) == 1_802_977_200_000 && in_ms(1_802_977_200_000) == 1_802_977_200_000 && in_ms(0) == 0
+}

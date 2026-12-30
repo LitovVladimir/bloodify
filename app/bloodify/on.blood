@@ -21,7 +21,7 @@ pub fn State.shelve(mut s: State) {
 priv fn State.happen(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
     // Behind the page that asks for a sign-in nothing opens, by key or menu.
     if (s.who is .Out | .Waiting) && (m is .Go(_) | .NewList | .Palette | .Stage(_) | .Show(_) | .Equalizer | .FilterOpen | .AddFolder | .Toggle | .Next | .Previous) { return }
-    if !(m is .Tick | .Nothing | .Moved | .Quiet | .Scroll(_) | .SideScroll(_) | .RightScroll(_) | .WordsScroll { .. } | .WordsFollow(_) | .RollEnd(_) | .Hush(_) | .DragTo { .. } | .RowOver(_) | .DragRoll | .TipOver { .. } | .TipOut(_) | .TipNow(_) | .TipCold(_) | .EdgeOver(_)) {
+    if !(m is .Tick | .Soon | .Nothing | .Moved | .Quiet | .Scroll(_) | .SideScroll(_) | .RightScroll(_) | .WordsScroll { .. } | .WordsFollow(_) | .RollEnd(_) | .Hush(_) | .DragTo { .. } | .RowOver(_) | .DragRoll | .TipOver { .. } | .TipOut(_) | .TipNow(_) | .TipCold(_) | .EdgeOver(_)) {
         s.stirs += 1
         // Whatever is done, the name of the button has been read; one that was still to show doesn't.
         if !s.tip.label.is_empty() {
@@ -30,7 +30,7 @@ priv fn State.happen(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             s.tip.shown = false
         }
     }
-    if s.asking && !(m is .Tick | .Nothing | .Moved | .Quiet | .Go(.Search) | .Query(_) | .AskedMove(_) | .AskedPick | .TipOver { .. } | .TipOut(_) | .TipNow(_) | .TipCold(_) | .RollEnd(_) | .Hush(_) | .EdgeOver(_) | .DragTo { .. } | .RowOver(_) | .Close) { s.asking = false }
+    if s.asking && !(m is .Tick | .Soon | .Nothing | .Moved | .Quiet | .Go(.Search) | .Query(_) | .AskedMove(_) | .AskedPick | .TipOver { .. } | .TipOut(_) | .TipNow(_) | .TipCold(_) | .RollEnd(_) | .Hush(_) | .EdgeOver(_) | .DragTo { .. } | .RowOver(_) | .Close) { s.asking = false }
     if m is .Slide { .. } | .LookReset { s.looks.rev += 1 }
     if m is .SoloOpen | .SoloClose | .SoloGo | .SoloText(_) | .SoloDeaf | .SoloUse(_) | .SoloRekey | .SoloRemove | .SoloWaited {
         s.solo_on_(m, mut cmds)
@@ -404,6 +404,12 @@ priv fn State.happen(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         .OwnVisuals => s.wishes.push(.Reveal(""))
         .ClearSongs => s.asks.push(.Kept { clear: true })
         .Waited => s.waited()
+        .Soon => if s.soon_s() == 0 && s.open_list() is .Some(l) && l.out_ms > 0 {
+            // Its day has come: it is an album like any other, and its songs are read anew.
+            let uri = l.uri.clone()
+            s.lib.fresh(List { out_ms: 0, out_on: "", ..l.to_owned() })
+            s.asks.push(.List(uri))
+        }
         .SoloOpen | .SoloClose | .SoloGo | .SoloText(_) | .SoloDeaf | .SoloUse(_) | .SoloRekey | .SoloRemove | .SoloWaited => {}
         .HaltAgain => {
             s.halt = .None
@@ -829,12 +835,24 @@ priv fn State.play_list(mut s: State, uri: str, at: Option<u64>, mixed: bool, mu
         return
     }
     s.when_here = .None
+    // What plays goes on when nothing in here can.
+    if from is .Some(k) && k < songs.len() && !s.lib.songs.get(songs[k]).blocked.is_empty() {
+        let x = s.lib.songs.get(songs[k])
+        s.say("${x.name}: ${x.blocked}", .Grave, mut cmds)
+        return
+    }
+    if !songs.any({ n => s.lib.songs.get(n).blocked.is_empty() }) {
+        s.say(if s.lib.songs.get(songs[0]).is_soon() { "$name isn't out yet" } else { "Nothing in $name can be played here" }, .Grave, mut cmds)
+        return
+    }
     s.lib.played(uri, s.today_ms)
     // Another song of what plays leaves it as it is; another list brings its own setting.
     if mixed { s.queue.shuffle = true } else if s.queue.from != uri { s.queue.shuffle = s.shuffled.contains(uri) }
+    // From the start of a list the first song that can be played begins, before those the person lined up.
+    if from.is_none() && !s.queue.shuffle { from = songs.find_index({ n => s.lib.songs.get(n).blocked.is_empty() }) }
     s.queue.start(uri, name, songs, from)
     if s.queue.now is .Some(e) {
-        // From the start of a list the first song that can be played begins; a chosen one says why it can't.
+        // Shuffled, it may have fallen on one that can't.
         if at is .None && !s.lib.songs.get(e.song).blocked.is_empty() { s.skip(true, mut cmds) } else { s.start(e, mut cmds) }
     }
 }
@@ -1070,9 +1088,11 @@ priv fn State.right_click(mut s: State, move on: Spot, x: f32, y: f32) {
         items.push(Choice { label: if s.browse.open.contains(d.list) { "Close the folder" } else { "Open the folder" }, symbol: "folder", act: .OpenFolder })
         if pin is .Some(c) { items.push(c.clone()) }
     } else if !d.list.is_empty() {
-        items.push(Choice { label: "Play", symbol: "play.fill", act: .Play })
-        items.push(Choice { label: "Shuffle", symbol: "shuffle", act: .PlayMixed })
-        items.push(Choice { label: "Add to the queue", symbol: "text.append", act: .InLine })
+        if !(s.lib.list(d.list) is .Some(l) && l.out_ms > s.today_ms) {
+            items.push(Choice { label: "Play", symbol: "play.fill", act: .Play })
+            items.push(Choice { label: "Shuffle", symbol: "shuffle", act: .PlayMixed })
+            items.push(Choice { label: "Add to the queue", symbol: "text.append", act: .InLine })
+        }
         let mine = false
         let have = false
         for q in s.lib.side { if q.uri == d.list {
@@ -1099,7 +1119,7 @@ priv fn State.right_click(mut s: State, move on: Spot, x: f32, y: f32) {
         if !local { items.push(Choice { label: "Add to playlist", symbol: "plus", act: .AddTo, more: true }) }
         if on is .Row(_) && s.open_list() is .Some(l) && l.can_edit && l.uri != LIKED { items.push(Choice { label: "Remove from this playlist", symbol: "minus.circle", act: .Remove, keys: "⌫" }) }
         if !local { items.push(Choice { label: if liked { "Remove from Liked Songs" } else { "Save to Liked Songs" }, symbol: if liked { "heart.slash" } else { "heart" }, act: .Like }) }
-        if !(on is .Now) {
+        if !(on is .Now) && d.songs.any({ n => !s.lib.songs.get(n).is_soon() }) {
             items.push(Choice { label: "Play next", symbol: "text.line.first.and.arrowtriangle.forward", act: .PlayNext })
             items.push(Choice { label: "Add to queue", symbol: "text.append", act: .InLine })
         }

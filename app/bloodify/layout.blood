@@ -152,7 +152,13 @@ pub fn State.main_h(s: State) -> f32 { s.h - BAR_H }
 /// On an artist's page, the line with how many of their songs are liked.
 pub const LIKED_H: f32 = 74.0 + 88.0 + 32.0
 pub fn State.on_artist(s: State) -> bool { if s.place is .List(u) { sort_of(u) is .Artist } else { false } }
-pub fn State.hero_h(s: State) -> f32 { if s.on_artist() { ARTIST_HERO } else { HERO } }
+pub fn State.hero_h(s: State) -> f32 { if s.on_artist() { ARTIST_HERO } else if s.soon_s() > 0 { HERO + SOON_H } else { HERO } }
+/// The clock that runs down to an album's day.
+pub const SOON_H: f32 = 76.0
+/// Seconds until the album on the page comes out; 0 when it is out, or the page is another.
+pub fn State.soon_s(s: State) -> i64 { if s.open_list() is .Some(l) && l.out_ms > s.today_ms { (l.out_ms - s.today_ms + 999) / 1000 } else { 0 } }
+/// Whether the page has to be looked at every second: such a clock runs, or has just run out.
+pub fn State.counts(s: State) -> bool { if s.open_list() is .Some(l) { l.out_ms > 0 } else { false } }
 /// What stands between an artist's songs and albums: the way to more popular songs, and to the liked ones.
 pub fn State.sees_more(s: State) -> bool { s.on_artist() && s.filter.is_empty() && (if s.open_list() is .Some(l) { l.rows.len() > 5 } else { false }) }
 /// A few lines about them, at the foot of the page.

@@ -231,6 +231,7 @@ priv fn window_loop(
                 if s.solo.open && (s.solo.state is .Unpaired) { sh.every("pair", std.time.seconds(1), .SoloWaited) }
                 if fading { sh.every("fade", std.time.millis(8), .Nothing) }
                 if s.play.loading { sh.every("load", std.time.seconds(1), .Waited) }
+                if s.counts() && !mode.hidden { sh.every("soon", std.time.seconds(1), .Soon) }
                 if ticking { sh.every("clock", std.time.millis(if bare { 250 } else { 125 }), .Tick) }
             },
             { _id, s, mut v => draw(mut v, look, s) },

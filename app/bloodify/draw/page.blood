@@ -242,17 +242,25 @@ fn draw_head(mut v: ui.View<Msg>, look: Look, s: State, w: f32, l: List, early: 
                     let ms = l.ms(s.lib.songs)
                     let part = l.rows.len() < l.total
                     let songs_ = if sort is .Show { if l.total == 1 { "1 episode" } else { "${count(l.total)} episodes" } } else { songs(l.total) }
-                    let facts = if early { "" } else if l.total == 0 { "Nothing in here yet" } else if part { "$songs_, reading ${count(l.rows.len())}${if s.sorted() is .Some(_) { "; sorted when all are here" } else { "" }}" } else { "$songs_, ${length(ms)}" }
+                    let facts = if early { "" } else if s.soon_s() > 0 { "Out on ${l.out_on}, ${songs_}" } else if l.total == 0 { "Nothing in here yet" } else if part { "$songs_, reading ${count(l.rows.len())}${if s.sorted() is .Some(_) { "; sorted when all are here" } else { "" }}" } else { "$songs_, ${length(ms)}" }
                     line(mut v, "n", facts, .Fill, type_of(14.5, REGULAR, 0xb9adaf))
                 } }
+                if s.soon_s() > 0 { draw_soon(mut v, s.soon_s()) }
             }
         }
         if early { v.row("wait", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(3.0, 0.0) }) { v => spinner(mut v, "s", 48.0, ink(BLOOD)) } } else { v.row("deeds", ui.Box { h: .Fill, gap: 10.0, align: .Center }) { v =>
-            round_play(mut v, look, "play", s, l.uri, 54.0)
-            v.spacer("s", px(4.0), px(1.0))
-            let mixed = s.shuffled.contains(l.uri)
-            switch(mut v, s.way(), "mix", "shuffle", if mixed { "Always shuffled" } else { "Always shuffle this" }, lamp(mixed), 40.0, 19.0, .ShuffleList(l.uri.clone()))
-            if (sort is .Playlist | .Album | .Artist | .Show) && !l.can_rename {
+            let soon = s.soon_s() > 0
+            if soon {
+                // To be kept before its day is all that can be done with it.
+                let have = s.lib.side.any({ x => x.uri == l.uri })
+                pill(mut v, "keep", if have { "In your library" } else { "Add to your library" }, if have { "checkmark.circle.fill" } else { "plus.circle" }, !have, .Act(.Follow))
+            } else {
+                round_play(mut v, look, "play", s, l.uri, 54.0)
+                v.spacer("s", px(4.0), px(1.0))
+                let mixed = s.shuffled.contains(l.uri)
+                switch(mut v, s.way(), "mix", "shuffle", if mixed { "Always shuffled" } else { "Always shuffle this" }, lamp(mixed), 40.0, 19.0, .ShuffleList(l.uri.clone()))
+            }
+            if !soon && (sort is .Playlist | .Album | .Artist | .Show) && !l.can_rename {
                 let have = s.lib.side.any({ x => x.uri == l.uri })
                 if have { icon(mut v, s.way(), "follow", "checkmark.circle.fill", "In your library", 40.0, 20.0, BLOOD, .Act(.Follow)) } else { plus(mut v, look, s, "follow", "Add to your library", 40.0, 22.0, .Act(.Follow)) }
             }
@@ -265,6 +273,23 @@ fn draw_head(mut v: ui.View<Msg>, look: Look, s: State, w: f32, l: List, early: 
                 icon(mut v, s.way(), "find", "magnifyingglass", "Find in this list", 40.0, 16.0, DIM, .FilterOpen)
             }
         } }
+    }
+}
+
+/// Days, hours, minutes and seconds until an album comes out.
+fn draw_soon(mut v: ui.View<Msg>, left: i64) {
+    let t = left.to_u64()
+    let parts: [(str, u64); 4] = [("day", t / 86_400), ("hour", t / 3600 % 24), ("minute", t / 60 % 60), ("second", t % 60)]
+    v.spacer("above", .Fill, px(12.0))
+    v.row("soon", ui.Box { w: .Hug, h: px(SOON_H - 12.0), align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { radius: 8.0, bg: .Some(ink(0x000000, 0.34)) }) }) { v =>
+        for i in 0u64..4 {
+            let (name, n) = parts[i]
+            if i > 0 { v.rect("line$i", ui.Box { w: px(1.0), h: px(22.0), style: v.style(ui.Style { bg: .Some(white(0.3)) }) }) }
+            v.col_ix(i, ui.Box { w: px(84.0), align: .Center }) { v =>
+                v.text_box("n", "$n", .Fill, px(30.0), v.style(ui.Style { color: .Some(ink(0xffffff)), font: ui.Font.aligned(23.0, DIGITS, .Center) }))
+                v.text_box("w", if n == 1 { name } else { "${name}s" }, .Fill, px(17.0), v.style(ui.Style { color: .Some(ink(0xd9cfd0)), font: ui.Font.aligned(12.0, REGULAR, .Center) }))
+            }
+        }
     }
 }
 
@@ -361,6 +386,7 @@ fn draw_song(mut v: ui.View<Msg>, look: Look, s: State, i: u64, w: f32) {
     let id = v.id_at("song", i)
     let hot = (!s.rolling && (s.lit == .Some(i) || v.hover_within(id)))
     let dead = !song.blocked.is_empty()
+    let soon = song.is_soon()
     let tight = w < 520.0
     v.row_at("song", i, ui.Box { h: px(ROW), pad: ui.Insets.xy(if tight { 8.0 } else { 20.0 }, 1.0) }) { v =>
         let st = v.style(ui.Style { radius: 8.0, bg: .Some(if chosen { white(0.13) } else if hot { white(0.06) } else { ui.Color.clear() }) })
@@ -384,8 +410,9 @@ fn draw_song(mut v: ui.View<Msg>, look: Look, s: State, i: u64, w: f32) {
                     if song.explicit {
                         v.col("e", ui.Box { w: px(16.0), h: px(16.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 3.0, bg: .Some(white(if dead { 0.08 } else { 0.18 })) }) }) { v => v.text("e", "E", v.style(ui.Style { color: .Some(ink(DIM)), font: ui.Font.aligned(10.0, BOLD, .Center) })) }
                     }
+                    if soon { symbol(mut v, s.way(), "lock", "lock.fill", 14.0, 11.0, 2, ink(FAINT)) }
                     // While the page rolls a row stays one line of text.
-                    if !s.rolling && !dead { artists(mut v, "a", song, type_of(14.0, REGULAR, DIM), 0.0) } else { line(mut v, "a", if dead { song.blocked } else { song.by }, .Fill, type_of(14.0, REGULAR, if dead { FAINT } else { DIM })) }
+                    if !s.rolling && !dead { artists(mut v, "a", song, type_of(14.0, REGULAR, DIM), 0.0) } else { line(mut v, "a", if dead && !soon { song.blocked } else { song.by }, .Fill, type_of(14.0, REGULAR, if dead { FAINT } else { DIM })) }
                 }
             }
             if wide { v.row("al", ui.Box { w: px(w * 0.26) }) { v => words_button(mut v, "a", song.album, type_of(14.5, REGULAR, DIM), .Go(.List(song.album_uri.clone()))) } }

@@ -882,3 +882,93 @@ test "the person's own playlist has no radio in its menu" {
     assert s.menu is .Some(m) && m.items.any({ c => c.label == "Add to your library" || c.label == "Edit details" })
     assert s.menu is .Some(m) && !m.items.any({ c => c.label == "Start a radio" })
 }
+
+test "an album that isn't out: its songs are locked, a clock runs down, and on its day it is read anew" {
+    let look = a_look()
+    defer look.close()
+    let r = rig(look)
+    let cmds = ui.Cmds.new<Msg>()
+    let uri = "spotify:album:p2"
+    pretend_soon(mut r.s, uri, 90_061_000)
+    let rows = [x.song for x in (if r.s.lib.list(uri) is .Some(l) { l.rows.clone() } else { [] })]
+    on(mut r.s, .Go(.List(uri.clone())), mut cmds)
+    assert r.s.soon_s() == 90_061 && r.s.counts() && r.s.hero_h() == HERO + SOON_H
+    r.turn(look, .Move { x: 700.0, y: 500.0 })
+    let seen = r.s.hero_h()
+    // A locked song says why, and leaves alone what plays.
+    let (song, queue) = (r.s.play.song, r.s.queue.from.clone())
+    r.s.orders = []
+    on(mut r.s, .Open(.Row(0)), mut cmds)
+    assert r.s.play.song == song && r.s.queue.from == queue && r.s.orders.is_empty()
+    assert r.s.toasts.len() == 1 && r.s.toasts[0].text.ends_with(": Not out yet")
+    // One that came out before plays, and so does the album, from there.
+    on(mut r.s, .Open(.Row(2)), mut cmds)
+    assert r.s.play.song == .Some(rows[2])
+    on(mut r.s, .PlayList { uri: uri.clone(), mixed: false }, mut cmds)
+    assert r.s.play.song == .Some(rows[2])
+    // What the person lined up comes first; without it the next song that is out follows.
+    r.s.queue.mine = []
+    on(mut r.s, .Next, mut cmds)
+    assert r.s.play.song == .Some(rows[3])
+    // Nothing of it can be heard: the music goes on, and a word says why.
+    for i in [2u64, 3] { let _ = r.s.lib.songs.put(Song { blocked: SOON.clone(), ..r.s.lib.songs.get(rows[i]).to_owned() }) }
+    on(mut r.s, .PlayList { uri: uri.clone(), mixed: false }, mut cmds)
+    assert r.s.play.song == .Some(rows[3]) && r.s.toasts[0].text.ends_with("isn't out yet")
+    // The seconds aren't something that is done: nothing is written down for them.
+    let stirs = r.s.stirs
+    r.s.asks = []
+    r.s.today_ms += 1_000
+    on(mut r.s, .Soon, mut cmds)
+    assert r.s.soon_s() == 90_060 && r.s.stirs == stirs && r.s.asks.is_empty()
+    r.s.today_ms += 90_060_000
+    on(mut r.s, .Soon, mut cmds)
+    assert r.s.soon_s() == 0 && !r.s.counts() && r.s.hero_h() == HERO && r.s.hero_h() < seen
+    assert r.s.asks.len() == 1 && r.s.asks[0] is .List(u) && u == uri
+}
+
+test "days in words" {
+    assert day_words("2027-02-19") == "19 February 2027" && day_words("2027-12-01") == "1 December 2027"
+    assert day_words("2027") == "2027" && day_words("2027-13-01") == "2027-13-01" && day_words("") == ""
+}
+
+test "a locked song's menu has nothing that plays it, nor has the album's" {
+    let look = a_look()
+    defer look.close()
+    let r = rig(look)
+    let cmds = ui.Cmds.new<Msg>()
+    pretend_soon(mut r.s, "spotify:album:p2", 90_000_000)
+    on(mut r.s, .Go(.List("spotify:album:p2")), mut cmds)
+    on(mut r.s, .RightClick { on: .Row(5), x: 700.0, y: 400.0 }, mut cmds)
+    assert r.s.menu is .Some(m) && m.items.len() > 0 && !m.items.any({ x => x.act is .PlayNext | .InLine | .Play })
+    on(mut r.s, .RightClick { on: .Row(2), x: 700.0, y: 400.0 }, mut cmds)
+    assert r.s.menu is .Some(n) && n.items.any({ x => x.act is .PlayNext })
+    on(mut r.s, .RightClick { on: .Card("spotify:album:p2"), x: 700.0, y: 400.0 }, mut cmds)
+    assert r.s.menu is .Some(o) && o.items.len() > 0 && !o.items.any({ x => x.act is .Play | .PlayMixed | .InLine })
+}
+
+priv fn desk_to_come(told: i64) -> Desk {
+    let d = Desk { config: librespot.Config {} }
+    d.songs.put("spotify:track:open", Song { uri: "spotify:track:open", name: "Open" })
+    d.songs.put("spotify:track:told", Song { uri: "spotify:track:told", name: "Told", blocked: if told > 0 { SOON.clone() } else { "Not available to you" }, out_ms: told })
+    d.songs.put("spotify:track:shut", Song { uri: "spotify:track:shut", name: "Shut", blocked: "Not available to you" })
+    d
+}
+
+test "of an album to come only what can't be heard yet is locked" {
+    let now: i64 = 1_800_000_000_000
+    let songs: Vec<str> = ["spotify:track:open", "spotify:track:told", "spotify:track:shut"]
+    // A song knows the moment: it goes for all that are shut.
+    let d = desk_to_come(1_802_977_200_000)
+    assert d.close(songs, "2027-02-19", now) == 1_802_977_200_000
+    assert d.songs.get("spotify:track:open") is .Some(a) && a.blocked.is_empty()
+    assert d.songs.get("spotify:track:shut") is .Some(b) && b.is_soon() && b.out_ms == 1_802_977_200_000
+    // None does: then the album's day.
+    let e = desk_to_come(0)
+    assert e.close(songs, "2027-02-19", now) == 1_802_995_200_000
+    // It is out, or all of it is open: nothing is locked, and what isn't available stays that.
+    let f = desk_to_come(0)
+    assert f.close(songs, "2013-01-01", now) == 0
+    assert f.songs.get("spotify:track:shut") is .Some(c) && c.blocked == "Not available to you"
+    let g = desk_to_come(0)
+    assert g.close(["spotify:track:open"], "2027-02-19", now) == 0
+}

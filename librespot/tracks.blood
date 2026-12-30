@@ -33,6 +33,8 @@ pub struct Track {
     /// Why this account can not play it, `.None` when it can. The same recording may still exist elsewhere (`others`).
     pub blocked: Option<str> = .None
     pub others: Vec<Id> = []
+    /// When it comes out, in ms since 1970; 0 when it is out, or nobody said.
+    pub out_ms: i64 = 0
 }
 
 /// What a song's rights are judged by.
@@ -60,11 +62,15 @@ priv fn date_ms(data: [u8]) -> i64 fails { Error } {
     for p in parts(data, DOING_TRACKS)? {
         if p.n >= 1 && p.n <= 5 { f[(p.n - 1).to_u64()] = zigzag(p.value) }
     }
-    // Days from 1970 to the first of March of that year, then on.
-    let y = if f[1] <= 2 { f[0] - 1 } else { f[0] }
-    let m = (f[1] + 9) % 12
-    let days = 365 * y + y / 4 - y / 100 + y / 400 + (153 * m + 2) / 5 + f[2] - 1 - 719_468
-    ((days * 24 + f[3]) * 60 + f[4]) * 60_000
+    ((days_since(f[0], f[1], f[2]) * 24 + f[3]) * 60 + f[4]) * 60_000
+}
+
+/// Days from 1970 to this one.
+priv fn days_since(year: i64, month: i64, day: i64) -> i64 {
+    // To the first of March of that year, then on.
+    let y = if month <= 2 { year - 1 } else { year }
+    let m = (month + 9) % 12
+    365 * y + y / 4 - y / 100 + y / 400 + (153 * m + 2) / 5 + day - 1 - 719_468
 }
 
 /// Whether `list` ("DEATCH") names the country.
@@ -78,7 +84,7 @@ priv fn names_country(list: str, country: str) -> bool {
 }
 
 /// Goes through restrictions and dates as librespot's player does before it plays.
-priv struct Judge { restricted: Option<str> = .None, settled: bool = false, dates: u64 = 0, started: bool = false }
+priv struct Judge { restricted: Option<str> = .None, settled: bool = false, dates: u64 = 0, started: bool = false, first: i64 = 0 }
 
 priv fn judge_restriction(mut j: Judge, data: [u8], m: Market) fails { Error } {
     if j.settled { return }
@@ -104,8 +110,13 @@ priv fn judge_restriction(mut j: Judge, data: [u8], m: Market) fails { Error } {
 priv fn judge_date(mut j: Judge, data: [u8], m: Market) fails { Error } {
     j.dates += 1
     let start = deep(data, [2], DOING_TRACKS)?
-    if date_ms(start)? <= m.now_ms { j.started = true }
+    let at = date_ms(start)?
+    if at <= m.now_ms { j.started = true }
+    if j.first == 0 || at < j.first { j.first = at }
 }
+
+/// A moment that Spotify wrote in seconds or in milliseconds, in milliseconds.
+priv fn in_ms(x: i64) -> i64 { if x > 0 && x < 100_000_000_000 { x * 1000 } else { x } }
 
 priv fn verdict(j: Judge) -> Option<str> {
     if j.dates > 0 && !j.started { return .Some("it is not out yet") }
@@ -170,13 +181,14 @@ priv fn read_track(uri: Uri, data: [u8], m: Market) -> Track fails { Error } {
             11 => judge_restriction(mut j, b, m)?,
             12 => read_files(b, mut t.files)?,
             13 => if Id.from_bytes(deep(b, [1], DOING_TRACKS)?) is .Some(id) { t.others.push(id) },
-            17 => { live = p.value.to_i64() },
+            17 => { live = in_ms(p.value.to_i64()) },
             18 => { t.has_lyrics = p.value != 0 },
             19 => judge_date(mut j, b, m)?,
             _ => {},
         }
     }
     t.blocked = if live > m.now_ms { .Some("it is not out yet") } else { verdict(j) }
+    t.out_ms = if live > m.now_ms { live } else if j.dates > 0 && !j.started { j.first } else { 0 }
     if t.blocked is .None && t.explicit && m.hides_explicit { t.blocked = .Some("the account hides explicit songs") }
     t
 }
@@ -205,6 +217,7 @@ priv fn read_episode(uri: Uri, data: [u8], m: Market) -> Track fails { Error } {
         }
     }
     t.blocked = verdict(j)
+    if j.dates > 0 && !j.started { t.out_ms = j.first }
     if t.blocked is .None && t.explicit && m.hides_explicit { t.blocked = .Some("the account hides explicit songs") }
     t
 }

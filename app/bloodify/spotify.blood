@@ -459,8 +459,8 @@ fn best_cover(cs: Vec<librespot.Cover>) -> str {
 fn song_of(t: librespot.Track) -> Song {
     Song {
         uri: t.uri.text(), name: t.name.clone(), by: t.artist_line(), by_uris: [u.text() for u in t.artist_uris], album: t.album.clone(),
-        album_uri: if t.album_uri is .Some(u) { u.text() } else { "" }, cover: best_cover(t.covers), ms: t.ms, explicit: t.explicit,
-        blocked: if t.blocked is .Some(_) && t.others.is_empty() { "Not available to you" } else { "" },
+        album_uri: if t.album_uri is .Some(u) { u.text() } else { "" }, cover: best_cover(t.covers), ms: t.ms, explicit: t.explicit, out_ms: t.out_ms,
+        blocked: if t.out_ms > 0 { SOON.clone() } else if t.blocked is .Some(_) && t.others.is_empty() { "Not available to you" } else { "" },
     }
 }
 
@@ -500,7 +500,8 @@ priv fn Desk.learn(mut d: Desk, mut s: librespot.Session, uris: Vec<str>) needs 
     let texts: Vec<str> = []
     let have: Set<str> = Set.new()
     for u in uris {
-        if d.songs.has(u) || !have.insert(u.clone()) { continue }
+        // One that has come out meanwhile is asked for again.
+        if d.songs.get(u) is .Some(x) && !(x.is_soon() && x.out_ms <= std.time.wall_ns() / 1_000_000) || !have.insert(u.clone()) { continue }
         let parsed = (try librespot.Uri.parse(u)).ok()
         if parsed is .Some(x) && (x.kind is .Track | .Episode) {
             new.push(x)
@@ -866,6 +867,7 @@ priv fn Desk.list(mut d: Desk, mut s: librespot.Session, uri: str, news: std.syn
             let year = if a.date.len() >= 4 { a.date[0..4].clone() } else { "" }
             let kind = match a.kind { "single" => "Single", "compilation" => "Compilation", "EP" => "EP", _ => "Album" }
             let l = List { uri: uri.clone(), name: a.name.clone(), by: std.text.join(a.artists, ", "), by_uri: if a.artist_uris.len() > 0 { a.artist_uris[0].text() } else { "" }, note: "$year, $kind", cover: best_cover(a.covers) }
+            d.announce(mut s, mut l, a)?
             d.show(mut s, l.clone(), rows, news)?
             if a.artist_uris.len() > 0 {
                 let other = [x for x in s.artist(a.artist_uris[0])?.albums if x != u]
@@ -904,6 +906,33 @@ priv fn Desk.list(mut d: Desk, mut s: librespot.Session, uri: str, news: std.syn
         }
         _ => fail librespot.Error.NotFound { what: "a page for this" }
     }
+}
+
+/// Of an album whose day is still to come: when that is, and which of its songs are closed until then.
+priv fn Desk.announce(mut d: Desk, mut s: librespot.Session, mut l: List, a: librespot.Album) needs { librespot.World } fails { librespot.Error } {
+    let songs = [x.text() for x in a.songs]
+    let now = std.time.wall_ns() / 1_000_000
+    // What was closed when it was last looked at may be open now.
+    for u in songs { if d.songs.get(u) is .Some(x) && x.is_soon() { d.songs.drop(u) } }
+    if !librespot.may_be_coming(a.date, now) { return }
+    d.learn(mut s, songs)?
+    l.out_ms = d.close(songs, a.date, now)
+    if l.out_ms > 0 { l.out_on = day_words(a.date) }
+}
+
+/// Locks what can't be heard yet of an album of this date, and tells when it can: 0 when all of it is open. Some songs often
+/// are, as they came out before as singles. A song tells its moment more exactly than the album its day.
+fn Desk.close(mut d: Desk, songs: Vec<str>, date: str, now: i64) -> i64 {
+    let at: i64 = 0
+    let shut: Vec<str> = []
+    for u in songs { if d.songs.get(u) is .Some(x) && !x.blocked.is_empty() {
+        shut.push(u.clone())
+        if x.out_ms > now && (at == 0 || x.out_ms < at) { at = x.out_ms }
+    } }
+    if at == 0 { at = librespot.day_ms(date) }
+    if shut.is_empty() || at <= now { return 0 }
+    for u in shut { if d.songs.get(u) is .Some(x) && !x.is_soon() { d.songs.put(u, Song { blocked: SOON.clone(), out_ms: at, ..x }) } }
+    at
 }
 
 /// What stands above a playlist.

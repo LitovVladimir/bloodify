@@ -17,9 +17,15 @@ pub struct Song {
     pub explicit: bool = false
     /// Why it can't be played here; "" when it can.
     pub blocked: str = ""
+    /// When a song that isn't out yet can be heard, in ms since 1970; 0 for all others.
+    pub out_ms: i64 = 0
 }
 
 pub fn Song.is_local(s: Song) -> bool { s.uri.starts_with("file:") }
+
+/// What `blocked` says of a song that is announced and can't be heard before its day.
+pub const SOON: str = "Not out yet"
+pub fn Song.is_soon(s: Song) -> bool { s.blocked == SOON }
 
 pub struct Songs {
     priv all: Vec<Song> = []
@@ -105,6 +111,9 @@ pub struct List {
     pub about: str = ""
     /// A year and a kind, for an album.
     pub note: str = ""
+    /// When an album that is announced comes out, in ms since 1970, and that day in words; 0 for one that is out.
+    pub out_ms: i64 = 0
+    pub out_on: str = ""
     pub cover: str = ""
     /// The wide picture of an artist; "" as long as nobody knows, "none" when there is none.
     pub banner: str = ""
@@ -132,6 +141,15 @@ pub fn List.ms(l: List, t: Songs) -> u64 {
     let sum: u64 = 0
     for r in l.rows { sum += t.get(r.song).ms }
     sum
+}
+
+const MONTHS: [str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+/// "2027-02-19" as `19 February 2027`; what isn't a day stays as it is.
+pub fn day_words(date: str) -> str {
+    let p = date.split("-")
+    if p.len() != 3 { return date.clone() }
+    let m = std.num.parse_u64(p[1]) ?? 0
+    if m < 1 || m > 12 { date.clone() } else { "${std.num.parse_u64(p[2]) ?? 0} ${MONTHS[m - 1]} ${p[0]}" }
 }
 
 priv fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }

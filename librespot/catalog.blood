@@ -190,6 +190,17 @@ pub fn Session.show(mut s: Session, uri: Uri) -> Podcast needs { World } fails {
     fail .NotFound { what: "that show" }
 }
 
+/// Whether an album of this date ("2027-02-19") may still be to come somewhere on Earth.
+pub fn may_be_coming(date: str, now_ms: i64) -> bool { day_ms(date) + 12 * 3_600_000 > now_ms }
+
+/// "2027-02-19" as the ms since 1970 at its start in Greenwich; 0 for anything less exact.
+pub fn day_ms(date: str) -> i64 {
+    if date.len() < 10 || date.byte(4) != 45 || date.byte(7) != 45 || !std.text.is_ascii(date[0..10]) { return 0 }
+    let (y, m, d) = (digits(date, 0, 4), digits(date, 5, 7), digits(date, 8, 10))
+    if m < 1 || m > 12 || d < 1 || d > 31 { 0 } else { days_since(y, m, d) * 86_400_000 }
+}
+priv fn digits(text: str, from: u64, to: u64) -> i64 { (std.num.parse_u64(text[from..to]) ?? 0).to_i64() }
+
 /// Someone who had a part in a song, and which.
 pub struct Credit { pub group: str, pub name: str, pub roles: Vec<str>, pub uri: str = "" }
 pub struct Credits { pub people: Vec<Credit> = [], pub sources: Vec<str> = [] }

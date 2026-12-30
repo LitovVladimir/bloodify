@@ -80,6 +80,14 @@ pub fn pretend_library() -> Library {
     l
 }
 
+/// Makes a made-up album one that comes out in `ms`; its third and fourth song can be heard already.
+pub fn pretend_soon(mut s: State, uri: str, ms: i64) {
+    let .Some(l) = s.lib.list(uri) else { return }
+    let list = List { out_ms: s.today_ms + ms, out_on: "19 February 2027", note: "2027, Album", ..l.to_owned() }
+    for i in 0..list.rows.len() { let _ = s.lib.songs.put(Song { blocked: if i == 2 || i == 3 { "" } else { SOON.clone() }, ..s.lib.songs.get(list.rows[i].song).to_owned() }) }
+    s.lib.fresh(list)
+}
+
 const PRETEND_LIFE: str = "Two sisters from the coast who met a borrowed drum machine and never gave it back. Their first record was made in a kitchen between midnight and four, with the fridge switched off so that it would not be heard, and sold out of a suitcase after shows.\nFive albums later they fill halls, and still record at night. The songs are slow and warm, built from old synthesizers, tape and two voices that are hard to tell apart. What they play live is never quite what is on the record.\nThey run a small label for friends, and spend the rest of the year by the sea."
 
 pub fn pretend_albums(from: u64, n: u64) -> Vec<Card> {
